@@ -1,20 +1,20 @@
 """
 polar_ecg.py
 
-Libreria minimale per connettersi via Bluetooth LE a un Polar H10 e ricevere
-il flusso ECG grezzo usando il protocollo PMD (Polar Measurement Data).
+Minimal library to connect via Bluetooth LE to a Polar H10 and receive
+the raw ECG stream using the PMD (Polar Measurement Data) protocol.
 
-Riferimenti UUID PMD (documentati nel Polar BLE SDK, servizio proprietario
-"Polar Measurement Data"):
+PMD UUID references (documented in the Polar BLE SDK, proprietary
+"Polar Measurement Data" service):
   - PMD service:         fb005c80-02e7-f387-1cad-8acd2d8df0c8
   - PMD control point:   fb005c81-02e7-f387-1cad-8acd2d8df0c8
   - PMD data:             fb005c82-02e7-f387-1cad-8acd2d8df0c8
 
-Il comando di start ECG usato sotto richiede: tipo misura ECG (0x00),
-frequenza di campionamento 130 Hz, risoluzione 14 bit -- che sono i soli
-parametri supportati dal Polar H10 per l'ECG.
+The ECG start command used below requires: measurement type ECG (0x00),
+sampling frequency 130 Hz, resolution 14 bit -- these are the only
+parameters supported by the Polar H10 for ECG.
 
-Dipendenze: bleak (pip install bleak)
+Dependencies: bleak (pip install bleak)
 """
 
 from __future__ import annotations
@@ -37,26 +37,26 @@ PMD_SERVICE_UUID = "fb005c80-02e7-f387-1cad-8acd2d8df0c8"
 PMD_CONTROL_UUID = "fb005c81-02e7-f387-1cad-8acd2d8df0c8"
 PMD_DATA_UUID = "fb005c82-02e7-f387-1cad-8acd2d8df0c8"
 
-# Frequenza fissa dello stream ECG del Polar H10.
+# Fixed frequency of the Polar H10 ECG stream.
 ECG_SAMPLING_FREQ_HZ = 130
 
-# Comando "start measurement": [OP=2 START][measurement type=ECG]
+# "Start measurement" command: [OP=2 START][measurement type=ECG]
 # [setting id=SAMPLE_RATE][setting len=1][value=130 (0x0082 LE)]
 # [setting id=RESOLUTION][setting len=1][value=14 (0x000E LE)]
 ECG_START_CMD = bytearray(
     [0x02, 0x00, 0x00, 0x01, 0x82, 0x00, 0x01, 0x01, 0x0E, 0x00]
 )
-# Comando "stop measurement": [OP=3 STOP][measurement type=ECG]
+# "Stop measurement" command: [OP=3 STOP][measurement type=ECG]
 ECG_STOP_CMD = bytearray([0x03, 0x00])
 
 
 @dataclass
 class ECGSample:
-    """Un singolo campione ECG."""
+    """A single ECG sample."""
 
-    host_timestamp: float  # time.time() lato host, per allineamento/debug
-    device_timestamp_ns: int  # timestamp del sensore (epoch Polar, ns)
-    microvolts: int  # valore ECG in microvolt
+    host_timestamp: float  # time.time() on the host, for alignment/debug
+    device_timestamp_ns: int  # sensor timestamp (Polar epoch, ns)
+    microvolts: int  # ECG value in microvolts
 
 
 def build_ecg_npz_payload_from_values(
@@ -65,13 +65,13 @@ def build_ecg_npz_payload_from_values(
     frequency: int = ECG_SAMPLING_FREQ_HZ,
 ) -> dict:
     """
-    Come build_ecg_npz_payload, ma parte direttamente da una lista di interi
-    (microvolt) invece che da oggetti ECGSample: usa molta meno memoria per
-    registrazioni lunghe, dato che non deve tenere in vita un oggetto Python
-    (con relativo overhead) per ogni campione.
+    Like build_ecg_npz_payload, but starts directly from a list of integers
+    (microvolts) instead of ECGSample objects: uses much less memory for
+    long recordings, since it doesn't need to keep a Python object
+    (with its overhead) alive for every sample.
     """
     if not values:
-        raise ValueError("Nessun campione da salvare.")
+        raise ValueError("No samples to save.")
     ecg = np.asarray(values, dtype=np.int32)
     return {
         "ecg": ecg,
@@ -82,17 +82,17 @@ def build_ecg_npz_payload_from_values(
 
 def build_ecg_npz_payload(samples: List[ECGSample]) -> dict:
     """
-    Costruisce il dict da salvare in .npz, assumendo che 'samples' sia uno
-    stream continuo campionato a ECG_SAMPLING_FREQ_HZ (nessun timestamp
-    salvato per campione: solo l'istante di inizio acquisizione + frequenza).
+    Builds the dict to save to .npz, assuming 'samples' is a continuous
+    stream sampled at ECG_SAMPLING_FREQ_HZ (no per-sample timestamp
+    saved: only the acquisition start instant + frequency).
 
-    Chiavi:
-        'ecg'                  -> np.ndarray int32, valori in microvolt
-        'datetime_acquisition' -> stringa ISO 8601 dell'istante del primo campione
-        'frequency'            -> frequenza di campionamento in Hz (130)
+    Keys:
+        'ecg'                  -> np.ndarray int32, values in microvolts
+        'datetime_acquisition' -> ISO 8601 string of the first sample's instant
+        'frequency'            -> sampling frequency in Hz (130)
     """
     if not samples:
-        raise ValueError("Nessun campione da salvare.")
+        raise ValueError("No samples to save.")
     datetime_acquisition = datetime.fromtimestamp(samples[0].host_timestamp).isoformat()
     return build_ecg_npz_payload_from_values(
         [s.microvolts for s in samples], datetime_acquisition
@@ -101,17 +101,17 @@ def build_ecg_npz_payload(samples: List[ECGSample]) -> dict:
 
 def _atomic_savez_compressed(path: str, payload: dict) -> None:
     """
-    Scrive il .npz su un file temporaneo nella stessa cartella e poi lo
-    rinomina sopra al percorso finale (os.replace e' atomico sullo stesso
-    filesystem). Cosi', se il processo viene interrotto a meta' scrittura
-    (checkpoint periodico durante una registrazione lunga), il file
-    precedente resta intatto invece di ritrovarsi un .npz troncato/corrotto.
+    Writes the .npz to a temporary file in the same folder and then
+    renames it over the final path (os.replace is atomic on the same
+    filesystem). This way, if the process is interrupted mid-write
+    (periodic checkpoint during a long recording), the previous
+    file stays intact instead of ending up with a truncated/corrupted .npz.
 
-    Nota: np.savez_compressed aggiunge da solo '.npz' in coda al nome file
-    se non ce l'ha gia' -- per questo il nome temporaneo qui sotto deve
-    finire esplicitamente in '.npz', altrimenti verrebbe scritto un file
-    con un '.npz' aggiunto a sorpresa e il successivo os.replace fallirebbe
-    perche' cerca il nome senza quell'estensione.
+    Note: np.savez_compressed appends '.npz' to the filename on its own
+    if it doesn't already have it -- that's why the temp name below
+    must explicitly end in '.npz', otherwise a file would be written
+    with an unexpectedly appended '.npz' and the subsequent os.replace
+    would fail because it looks for the name without that extension.
     """
     tmp_path = f"{path}.tmp-{os.getpid()}.npz"
     np.savez_compressed(tmp_path, **payload)
@@ -124,19 +124,19 @@ def save_ecg_npz_from_values(
     path: str,
     frequency: int = ECG_SAMPLING_FREQ_HZ,
 ) -> None:
-    """Salva 'values' (lista di interi in microvolt) come .npz, in modo atomico."""
+    """Saves 'values' (list of integers in microvolts) as .npz, atomically."""
     payload = build_ecg_npz_payload_from_values(values, datetime_acquisition, frequency)
     _atomic_savez_compressed(path, payload)
 
 
 def save_ecg_npz(samples: List[ECGSample], path: str) -> None:
-    """Salva 'samples' come .npz compresso al percorso indicato (scrittura atomica)."""
+    """Saves 'samples' as compressed .npz at the given path (atomic write)."""
     payload = build_ecg_npz_payload(samples)
     _atomic_savez_compressed(path, payload)
 
 
 def ecg_npz_bytes(samples: List[ECGSample]) -> bytes:
-    """Come save_ecg_npz, ma restituisce i byte in memoria (per download da UI)."""
+    """Like save_ecg_npz, but returns the bytes in memory (for UI download)."""
     payload = build_ecg_npz_payload(samples)
     buf = io.BytesIO()
     np.savez_compressed(buf, **payload)
@@ -145,9 +145,9 @@ def ecg_npz_bytes(samples: List[ECGSample]) -> bytes:
 
 class PolarH10ECGStreamer:
     """
-    Gestisce la connessione BLE e lo streaming ECG in un thread dedicato
-    con il proprio event loop asyncio, così può essere usato da codice
-    sincrono (script CLI, app Streamlit) senza gestire asyncio a mano.
+    Manages the BLE connection and ECG streaming in a dedicated thread
+    with its own asyncio event loop, so it can be used from
+    synchronous code (CLI script, Streamlit app) without handling asyncio by hand.
     """
 
     def __init__(
@@ -159,24 +159,24 @@ class PolarH10ECGStreamer:
         stall_timeout: float = 15.0,
     ):
         """
-        device_name_prefix: usato per l'auto-discovery se 'address' non è dato.
-        address: indirizzo BLE (MAC su Windows/Linux, UUID su macOS) noto a priori.
-        on_sample: callback opzionale (chiamata dal thread BLE) per ogni campione
-            ricevuto, in aggiunta al buffering interno sottostante.
-        buffer_seconds: quanti secondi di campioni recenti tenere in 'self.buffer'
-            per la visualizzazione live (finestra scorrevole).
-        stall_timeout: secondi senza nuovi campioni oltre i quali lo stream viene
-            considerato bloccato e la connessione forzata a chiudersi (serve perché
-            su macOS CoreBluetooth a volte continua a segnalare il device come
-            connesso anche quando le notifiche BLE si sono di fatto fermate, senza
-            sollevare alcuna eccezione: senza questo controllo lo script resterebbe
-            "in streaming" all'infinito senza ricevere ne' salvare nulla).
+        device_name_prefix: used for auto-discovery if 'address' is not given.
+        address: BLE address (MAC on Windows/Linux, UUID on macOS) known in advance.
+        on_sample: optional callback (called from the BLE thread) for every sample
+            received, in addition to the underlying internal buffering.
+        buffer_seconds: how many seconds of recent samples to keep in 'self.buffer'
+            for live display (sliding window).
+        stall_timeout: seconds without new samples beyond which the stream is
+            considered stalled and the connection is forcibly closed (needed because
+            on macOS CoreBluetooth sometimes keeps reporting the device as
+            connected even when BLE notifications have effectively stopped, without
+            raising any exception: without this check the script would remain
+            "streaming" forever without receiving or saving anything).
 
-        Nota: 'self.buffer' e 'self.recording' sono attributi normali di questo
-        oggetto (non st.session_state) proprio perché il callback BLE gira in un
-        thread separato senza accesso al contesto di sessione di Streamlit.
-        L'oggetto streamer va tenuto in session_state, ma i dati vanno letti
-        direttamente da questi attributi.
+        Note: 'self.buffer' and 'self.recording' are plain attributes of this
+        object (not st.session_state) precisely because the BLE callback runs in a
+        separate thread without access to Streamlit's session context.
+        The streamer object should be kept in session_state, but the data should be read
+        directly from these attributes.
         """
         self.device_name_prefix = device_name_prefix
         self.address = address
@@ -193,7 +193,7 @@ class PolarH10ECGStreamer:
         self.device_name: Optional[str] = None
         self.device_address: Optional[str] = None
 
-        # Storage thread-safe (append singolo, protetto dal GIL) per la UI.
+        # Thread-safe storage (single append, protected by the GIL) for the UI.
         self.buffer: "deque[ECGSample]" = deque(
             maxlen=int(buffer_seconds * ECG_SAMPLING_FREQ_HZ)
         )
@@ -210,9 +210,9 @@ class PolarH10ECGStreamer:
                 return d.address
         return None
 
-    # ---------------- parsing PMD ----------------
+    # ---------------- PMD parsing ----------------
     def _handle_pmd_data(self, _handle, data: bytearray):
-        # Frame PMD: [measurement type][device timestamp (8B, uint64 LE ns)]
+        # PMD frame: [measurement type][device timestamp (8B, uint64 LE ns)]
         # [frame type][payload]
         if len(data) < 10:
             return
@@ -225,38 +225,38 @@ class PolarH10ECGStreamer:
         payload = data[10:]
 
         if frame_type != 0x00:
-            # 0x00 = campioni raw a 24 bit; altri frame type (compressi) non
-            # sono gestiti da questo script minimale.
+            # 0x00 = raw 24-bit samples; other frame types (compressed) are
+            # not handled by this minimal script.
             return
 
         self._last_sample_at = time.time()
 
-        # Il Polar H10 invia i campioni ECG raggruppati in batch (in genere
-        # 10-16 campioni per notifica BLE, non uno alla volta). Se si desse a
-        # tutti i campioni dello stesso pacchetto il medesimo timestamp
-        # host_timestamp = time.time(), sul grafico si sovrapporrebbero sullo
-        # stesso punto sull'asse x, producendo le linee verticali/plateau
-        # innaturali che si vedono se non si corregge questo aspetto.
-        # Distribuiamo quindi i timestamp all'interno del pacchetto secondo
-        # la frequenza di campionamento nota (130 Hz), assumendo che l'ultimo
-        # campione del pacchetto corrisponda a "adesso".
+        # The Polar H10 sends ECG samples grouped in batches (typically
+        # 10-16 samples per BLE notification, not one at a time). If all
+        # samples in the same packet were given the same host_timestamp
+        # = time.time(), they'd overlap on the same point on the x-axis in the
+        # plot, producing the unnatural vertical lines/plateaus that
+        # appear if this isn't corrected.
+        # We therefore distribute the timestamps within the packet according
+        # to the known sampling frequency (130 Hz), assuming that the last
+        # sample of the packet corresponds to "now".
         packet_received_at = time.time()
         n_samples = len(payload) // 3
         sample_period_s = 1.0 / ECG_SAMPLING_FREQ_HZ
         for i in range(n_samples):
             chunk = payload[i * 3 : i * 3 + 3]
             value = int.from_bytes(chunk, byteorder="little", signed=True)
-            # i = n_samples - 1 (ultimo campione) -> timestamp = packet_received_at
-            # i = 0 (primo campione) -> timestamp piu' indietro di (n_samples-1) periodi
+            # i = n_samples - 1 (last sample) -> timestamp = packet_received_at
+            # i = 0 (first sample) -> timestamp (n_samples-1) periods earlier
             sample_host_ts = packet_received_at - (n_samples - 1 - i) * sample_period_s
             sample = ECGSample(
                 host_timestamp=sample_host_ts,
-                # NB: device_timestamp_ns e' quello del frame PMD (riferito
-                # tipicamente all'ultimo campione del pacchetto) ed e' quindi
-                # identico per tutti i campioni di questo stesso pacchetto:
-                # e' cosi' per come e' definito il protocollo PMD, non e' un
-                # bug. Per un asse temporale accurato campione-per-campione
-                # usa host_timestamp (ricostruito sopra), non questo campo.
+                # NB: device_timestamp_ns is that of the PMD frame (typically
+                # referring to the last sample of the packet) and is therefore
+                # identical for all samples in this same packet: this is
+                # how the PMD protocol is defined, it's not a
+                # bug. For an accurate sample-by-sample time axis
+                # use host_timestamp (reconstructed above), not this field.
                 device_timestamp_ns=device_ts_ns,
                 microvolts=value,
             )
@@ -266,16 +266,16 @@ class PolarH10ECGStreamer:
             if self.on_sample:
                 self.on_sample(sample)
 
-    # ---------------- ciclo di vita BLE (dentro al thread) ----------------
+    # ---------------- BLE lifecycle (inside the thread) ----------------
     async def _run(self):
         try:
             address = await self._resolve_device()
             if address is None:
                 self.last_error = (
-                    f"Nessun dispositivo trovato con nome contenente "
-                    f"'{self.device_name_prefix}'. Assicurati che il sensore "
-                    f"sia acceso e indossato (i Polar H10 spesso trasmettono "
-                    f"solo se rilevano contatto con la pelle)."
+                    f"No device found with a name containing "
+                    f"'{self.device_name_prefix}'. Make sure the sensor "
+                    f"is powered on and worn (Polar H10 units often only transmit "
+                    f"if they detect skin contact)."
                 )
                 return
 
@@ -295,9 +295,9 @@ class PolarH10ECGStreamer:
                     await asyncio.sleep(0.1)
                     if time.time() - self._last_sample_at > self.stall_timeout:
                         self.last_error = (
-                            f"Nessun campione ricevuto da oltre {self.stall_timeout:.0f}s: "
-                            f"stream BLE bloccato (il device risulta ancora 'connesso' ma "
-                            f"non invia piu' notifiche)."
+                            f"No sample received for over {self.stall_timeout:.0f}s: "
+                            f"BLE stream stalled (the device still shows as 'connected' but "
+                            f"is no longer sending notifications)."
                         )
                         break
 
@@ -307,9 +307,9 @@ class PolarH10ECGStreamer:
                     )
                     await client.stop_notify(PMD_DATA_UUID)
                 except Exception:
-                    pass  # in fase di stop, ok se il device è già disconnesso
+                    pass  # during stop, ok if the device is already disconnected
 
-        except Exception as exc:  # pragma: no cover - dipende dall'hardware
+        except Exception as exc:  # pragma: no cover - depends on hardware
             self.last_error = str(exc)
         finally:
             self.connected = False
@@ -321,9 +321,9 @@ class PolarH10ECGStreamer:
         loop.run_until_complete(self._run())
         loop.close()
 
-    # ---------------- API pubblica (sincrona) ----------------
+    # ---------------- public (synchronous) API ----------------
     def start(self):
-        """Avvia connessione e streaming in un thread background."""
+        """Starts connection and streaming in a background thread."""
         if self._thread and self._thread.is_alive():
             return
         self._stop_event.clear()
@@ -332,7 +332,7 @@ class PolarH10ECGStreamer:
         self._thread.start()
 
     def stop(self, timeout: float = 5.0):
-        """Ferma lo streaming e attende la disconnessione pulita."""
+        """Stops streaming and waits for a clean disconnect."""
         self._stop_event.set()
         if self._thread:
             self._thread.join(timeout=timeout)

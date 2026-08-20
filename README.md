@@ -1,40 +1,40 @@
-# Registrazione ECG con Polar H10
+# ECG recording with Polar H10
 
-Tre file:
+Three files:
 
-- `polar_ecg.py` — libreria: connessione BLE al Polar H10 e parsing del flusso ECG grezzo (protocollo PMD).
-- `recorder_cli.py` — script da riga di comando per registrare una sessione ECG su .npz.
-- `streamlit_app.py` — UI di debug per vedere il segnale in tempo reale.
+- `polar_ecg.py` — library: BLE connection to the Polar H10 and parsing of the raw ECG stream (PMD protocol).
+- `recorder_cli.py` — command-line script to record an ECG session to .npz.
+- `streamlit_app.py` — debug UI to view the signal in real time.
 
 ## Setup
 
-Con [uv](https://docs.astral.sh/uv/):
+With [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv sync
 ```
 
-Questo crea un virtualenv locale in `.venv` e installa le dipendenze da
-`pyproject.toml` (versioni bloccate in `uv.lock`). Poi esegui i comandi con
-`uv run`, ad esempio:
+This creates a local virtualenv in `.venv` and installs the dependencies from
+`pyproject.toml` (versions pinned in `uv.lock`). Then run the commands with
+`uv run`, for example:
 
 ```bash
 uv run streamlit run streamlit_app.py
 uv run python recorder_cli.py --output ecg_001.npz --duration 60
 ```
 
-(In alternativa, attiva il venv con `source .venv/bin/activate` e usa
-`streamlit` / `python` direttamente, senza `uv run`.)
+(Alternatively, activate the venv with `source .venv/bin/activate` and use
+`streamlit` / `python` directly, without `uv run`.)
 
-Serve Bluetooth LE funzionante sul PC. Su macOS potrebbe essere necessario
-autorizzare l'accesso Bluetooth al terminale/IDE nelle Preferenze di Sistema.
-Su Linux assicurati che l'utente abbia i permessi per usare BlueZ (di solito
-basta far parte del gruppo `bluetooth` o eseguire con permessi adeguati).
+You need working Bluetooth LE on the PC. On macOS you may need to
+authorize Bluetooth access for the terminal/IDE in System Preferences.
+On Linux make sure the user has permission to use BlueZ (usually it's
+enough to be part of the `bluetooth` group or run with appropriate permissions).
 
-Il Polar H10 trasmette dati affidabilmente solo quando è **indossato** (serve
-il contatto con la pelle per l'elettrodo).
+The Polar H10 only transmits data reliably when it's **worn** (skin
+contact with the electrode is required).
 
-## Uso da riga di comando
+## Command-line usage
 
 ```bash
 uv run python recorder_cli.py --output ecg_001.npz --duration 60
@@ -44,26 +44,26 @@ uv run python recorder_cli.py --output ecg_001.npz --duration 60
 pkill -INT -f recorder_cli.py
 ```
 
-Senza `--duration` registra finché non premi Ctrl+C. Se l'auto-discovery per
-nome non trova il dispositivo, puoi passare l'indirizzo BLE esplicitamente
-con `--address`.
+Without `--duration` it records until you press Ctrl+C. If auto-discovery by
+name doesn't find the device, you can pass the BLE address explicitly
+with `--address`.
 
-Flag aggiuntivi pensati per sessioni lunghe/incustodite:
+Additional flags meant for long/unattended sessions:
 
-- `--checkpoint-minutes N` (default 5) — salva un checkpoint sul file di
-  output ogni N minuti, così se lo script viene interrotto non perdi tutta
-  la registrazione. `0` disabilita i checkpoint (salva solo alla fine).
-- `--reconnect-wait N` (default 5) — secondi di attesa prima di ritentare la
-  connessione se il BLE si disconnette a metà sessione.
-- `--max-reconnect-attempts N` (default 0 = illimitati) — dopo N tentativi
-  di riconnessione falliti consecutivi lo script si ferma invece di
-  ritentare all'infinito.
+- `--checkpoint-minutes N` (default 5) — saves a checkpoint to the
+  output file every N minutes, so if the script is interrupted you don't lose
+  the whole recording. `0` disables checkpoints (saves only at the end).
+- `--reconnect-wait N` (default 5) — seconds to wait before retrying the
+  connection if BLE disconnects mid-session.
+- `--max-reconnect-attempts N` (default 0 = unlimited) — after N consecutive
+  failed reconnection attempts, the script stops instead of
+  retrying forever.
 
-Lo script tiene traccia della durata totale e del numero di campioni
-attraverso eventuali riconnessioni: `--duration` conta il tempo totale della
-sessione, non quello di ogni singola connessione.
+The script keeps track of total duration and sample count
+across any reconnections: `--duration` counts the total session
+time, not that of each individual connection.
 
-### Registrazioni notturne/lunghe su macOS
+### Overnight/long recordings on macOS
 
 ```bash
 nohup caffeinate -i -s uv run python recorder_cli.py \
@@ -72,26 +72,26 @@ nohup caffeinate -i -s uv run python recorder_cli.py \
 disown
 ```
 
-- `caffeinate -i -s` impedisce al Mac di andare in sleep automatico mentre
-  lo script gira (non ha effetto se chiudi il coperchio senza un monitor
-  esterno collegato: in quel caso il sistema si sospende comunque a livello
-  hardware — lascia il coperchio aperto, oppure usa la modalità clamshell
-  con monitor/tastiera esterni).
-- `nohup ... &` + `disown` permette di chiudere il terminale senza uccidere
-  il processo.
-- `--duration 28800` = 8 ore; lo script si ferma da solo invece di dover
-  fare Ctrl+C al mattino.
-- Al mattino: `cat overnight.log` per vedere quanti campioni sono stati
-  ricevuti e quante riconnessioni ci sono state.
+- `caffeinate -i -s` prevents the Mac from going to sleep automatically while
+  the script runs (it has no effect if you close the lid without an external
+  monitor connected: in that case the system suspends anyway at the
+  hardware level — leave the lid open, or use clamshell mode
+  with an external monitor/keyboard).
+- `nohup ... &` + `disown` lets you close the terminal without killing
+  the process.
+- `--duration 28800` = 8 hours; the script stops on its own instead of
+  needing Ctrl+C in the morning.
+- In the morning: `cat overnight.log` to see how many samples were
+  received and how many reconnections occurred.
 
-Il file `.npz` risultante è uno stream continuo (nessun timestamp per
-campione, si assume campionamento uniforme a 130 Hz) e contiene:
+The resulting `.npz` file is a continuous stream (no per-sample
+timestamps, uniform sampling at 130 Hz is assumed) and contains:
 
-- `ecg` — array numpy `int32` con i valori ECG in microvolt
-- `datetime_acquisition` — stringa ISO 8601 dell'istante del primo campione
-- `frequency` — frequenza di campionamento in Hz (130)
+- `ecg` — numpy `int32` array with ECG values in microvolts
+- `datetime_acquisition` — ISO 8601 string of the first sample's timestamp
+- `frequency` — sampling frequency in Hz (130)
 
-Per ricaricarlo:
+To reload it:
 
 ```python
 import numpy as np
@@ -101,57 +101,57 @@ freq = int(d["frequency"])
 dt_acq = str(d["datetime_acquisition"])
 ```
 
-## UI di debug (Streamlit)
+## Debug UI (Streamlit)
 
 ```bash
 uv run streamlit run streamlit_app.py
 ```
 
-Permette di:
-- connettersi al sensore e vedere la forma d'onda ECG aggiornarsi ogni ~0.5 s;
-- attivare/disattivare la registrazione in memoria;
-- scaricare i campioni registrati come `.npz`.
+Lets you:
+- connect to the sensor and watch the ECG waveform update every ~0.5 s;
+- enable/disable in-memory recording;
+- download the recorded samples as `.npz`.
 
-## Note tecniche
+## Technical notes
 
-- Il Polar H10 trasmette l'ECG grezzo a **130 Hz**, risoluzione 14 bit, valori
-  in microvolt. Questi parametri sono fissi (non configurabili) per questo
-  sensore.
-- Il parsing gestisce solo il frame type "raw" (campioni a 24 bit non
-  compressi), che è quello effettivamente usato dal Polar H10 per l'ECG.
-- Ogni campione porta sia un timestamp lato host (`time.time()` al momento
-  della ricezione via BLE) sia il timestamp interno del sensore in nanosecondi
-  (`device_timestamp_ns`), utile per un allineamento più preciso se serve
-  sincronizzare con altri segnali. Il Polar H10 raggruppa più campioni per
-  ogni notifica BLE (in genere 10-16): i timestamp host vengono ricostruiti
-  distribuendoli uniformemente a 130 Hz all'interno del pacchetto, non
-  assegnando lo stesso istante a tutti (altrimenti il grafico mostrerebbe
-  linee verticali innaturali).
-- Il file `.npz` salvato **non** contiene timestamp per-campione: si assume
-  uno stream continuo e uniforme a 130 Hz a partire da
-  `datetime_acquisition`, il che riduce di molto la dimensione rispetto a un
-  CSV con timestamp ripetuto per ogni riga. In caso di disconnessione BLE
-  durante una registrazione, `recorder_cli.py` si riconnette
-  automaticamente e continua ad accodare campioni allo stesso stream — ma
-  l'eventuale piccolo gap temporale della disconnessione **non** viene
-  rappresentato nell'array (resta uno stream uniforme a 130 Hz); il numero
-  di riconnessioni avvenute viene comunque riportato nel log a fine
-  sessione.
-- I checkpoint periodici e il salvataggio finale usano una scrittura
-  atomica (file temporaneo + rename) per evitare che un'interruzione a metà
-  scrittura corrompa il `.npz` esistente.
-- La UI Streamlit fa girare la connessione BLE in un thread separato con il
-  proprio event loop asyncio. Il thread BLE **non** ha accesso al contesto di
-  sessione di Streamlit, quindi i campioni non vengono mai scritti dentro
-  `st.session_state` dal callback: vengono accumulati direttamente negli
-  attributi `buffer` / `recording` dell'oggetto `PolarH10ECGStreamer` (un
-  normale oggetto Python, sicuro da toccare da qualsiasi thread). In
-  `session_state` viene tenuto solo il riferimento all'oggetto streamer,
-  assegnato esclusivamente dal thread principale di Streamlit al click di
-  "Connetti". La UI legge poi `streamer.buffer` / `streamer.recording` a
-  ogni refresh del fragment.
-- Questo va bene per debug/monitoraggio locale; se in futuro serve una
-  pipeline di registrazione più robusta (multi-sessione, salvataggio
-  incrementale su disco, gestione riconnessioni), conviene spostare la
-  logica di acquisizione fuori da Streamlit e far parlare i due processi
-  tramite un file o una coda condivisa.
+- The Polar H10 transmits raw ECG at **130 Hz**, 14-bit resolution, values
+  in microvolts. These parameters are fixed (not configurable) for this
+  sensor.
+- The parsing only handles the "raw" frame type (uncompressed 24-bit
+  samples), which is the one actually used by the Polar H10 for ECG.
+- Each sample carries both a host-side timestamp (`time.time()` at the
+  moment of BLE reception) and the sensor's internal timestamp in nanoseconds
+  (`device_timestamp_ns`), useful for more precise alignment if you need to
+  sync with other signals. The Polar H10 groups several samples per
+  BLE notification (typically 10-16): host timestamps are reconstructed
+  by distributing them evenly at 130 Hz within the packet, rather than
+  assigning the same instant to all of them (otherwise the plot would show
+  unnatural vertical lines).
+- The saved `.npz` file does **not** contain per-sample timestamps: a
+  continuous, uniform 130 Hz stream starting from
+  `datetime_acquisition` is assumed, which greatly reduces the file size compared to a
+  CSV with a repeated timestamp on every row. In case of a BLE disconnection
+  during a recording, `recorder_cli.py` reconnects
+  automatically and keeps appending samples to the same stream — but
+  any small time gap from the disconnection is **not**
+  represented in the array (it remains a uniform 130 Hz stream); the
+  number of reconnections that occurred is still reported in the log at the end
+  of the session.
+- Periodic checkpoints and the final save use an atomic
+  write (temp file + rename) to avoid a mid-write interruption
+  corrupting the existing `.npz`.
+- The Streamlit UI runs the BLE connection in a separate thread with its
+  own asyncio event loop. The BLE thread does **not** have access to Streamlit's
+  session context, so samples are never written into
+  `st.session_state` from the callback: they're accumulated directly in the
+  `buffer` / `recording` attributes of the `PolarH10ECGStreamer` object (a
+  plain Python object, safe to touch from any thread). Only the
+  reference to the streamer object is kept in `session_state`,
+  assigned exclusively by Streamlit's main thread when clicking
+  "Connect". The UI then reads `streamer.buffer` / `streamer.recording` on
+  every fragment refresh.
+- This is fine for local debugging/monitoring; if in the future a
+  more robust recording pipeline is needed (multi-session, incremental
+  saving to disk, reconnection handling), it would be better to move the
+  acquisition logic out of Streamlit and have the two processes talk
+  via a file or a shared queue.

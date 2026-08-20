@@ -1,22 +1,22 @@
 """
 streamlit_app.py
 
-UI di debug per vedere in tempo reale cosa sta registrando il Polar H10.
+Debug UI to watch in real time what the Polar H10 is recording.
 
-Avvio:
+Run:
     uv run streamlit run streamlit_app.py
 
-Richiede streamlit >= 1.33 (per st.fragment con run_every).
+Requires streamlit >= 1.33 (for st.fragment with run_every).
 
-Nota importante: il callback che riceve i campioni ECG gira in un thread
-BLE separato (gestito da bleak / CoreBluetooth su macOS), che NON ha
-accesso al contesto di sessione di Streamlit. Per questo i campioni non
-vengono mai scritti dentro st.session_state dal thread BLE: vengono invece
-accumulati in attributi normali dell'oggetto PolarH10ECGStreamer
-(streamer.buffer, streamer.recording), che è un semplice oggetto Python
-sicuro da toccare da qualunque thread. In st.session_state teniamo solo il
-riferimento all'oggetto streamer stesso (scritto esclusivamente dal thread
-principale di Streamlit, cioè al click di "Connetti").
+Important note: the callback that receives ECG samples runs on a separate
+BLE thread (managed by bleak / CoreBluetooth on macOS), which does NOT have
+access to Streamlit's session context. That's why samples are never written
+into st.session_state from the BLE thread: instead they're
+accumulated in plain attributes of the PolarH10ECGStreamer object
+(streamer.buffer, streamer.recording), which is a plain Python object
+safe to touch from any thread. In st.session_state we only keep the
+reference to the streamer object itself (written exclusively by Streamlit's
+main thread, i.e. on clicking "Connect").
 """
 
 import plotly.graph_objects as go
@@ -24,18 +24,18 @@ import streamlit as st
 
 from polar_ecg import ECG_SAMPLING_FREQ_HZ, PolarH10ECGStreamer, ecg_npz_bytes
 
-st.set_page_config(page_title="Polar H10 - Debug ECG", layout="wide")
+st.set_page_config(page_title="Polar H10 - ECG Debug", layout="wide")
 
 WINDOW_SECONDS = 20
-REFRESH_SECONDS = 0.1  # ~10 refresh/s: piu' fluido dei precedenti 0.5s
+REFRESH_SECONDS = 0.1  # ~10 refreshes/s: smoother than the previous 0.5s
 
-# Ammortizzamento dell'asse Y: invece di riscalare di scatto a ogni frame
-# (che da' l'effetto "salto"), l'asse insegue gradualmente il nuovo
-# min/max. Vive come variabile a livello di modulo: il codice del fragment
-# gira sempre nel thread principale di Streamlit (mai nel thread BLE), e il
-# modulo NON viene ri-eseguito dall'alto ad ogni rerun del solo fragment
-# (solo ai rerun completi della pagina), quindi questo stato persiste
-# correttamente tra un aggiornamento e l'altro del grafico.
+# Y-axis damping: instead of rescaling abruptly on every frame
+# (which gives a "jump" effect), the axis gradually eases toward the new
+# min/max. Lives as a module-level variable: the fragment code
+# always runs on Streamlit's main thread (never on the BLE thread), and the
+# module is NOT re-executed from the top on every fragment-only rerun
+# (only on full page reruns), so this state persists
+# correctly between one chart update and the next.
 _y_axis_state = {"lo": -500.0, "hi": 500.0}
 
 
@@ -48,19 +48,19 @@ def _smoothed_y_range(values, easing: float = 0.15):
     return _y_axis_state["lo"], _y_axis_state["hi"]
 
 
-# ---------------- stato di sessione ----------------
-# Solo il riferimento allo streamer vive in session_state: viene assegnato
-# unicamente dal thread principale di Streamlit (al click di "Connetti").
+# ---------------- session state ----------------
+# Only the streamer reference lives in session_state: it's assigned
+# solely by Streamlit's main thread (on clicking "Connect").
 if "streamer" not in st.session_state:
     st.session_state.streamer = None
 
-# ---------------- header / controlli ----------------
-st.title("Polar H10 — vista live per debug")
+# ---------------- header / controls ----------------
+st.title("Polar H10 — live debug view")
 
 with st.sidebar:
-    st.header("Connessione")
-    name_prefix = st.text_input("Prefisso nome dispositivo", value="Polar H10")
-    address = st.text_input("Indirizzo BLE (opzionale)", value="")
+    st.header("Connection")
+    name_prefix = st.text_input("Device name prefix", value="Polar H10")
+    address = st.text_input("BLE address (optional)", value="")
 
     col_a, col_b = st.columns(2)
     with col_a:
@@ -68,7 +68,7 @@ with st.sidebar:
             st.session_state.streamer is not None
             and st.session_state.streamer.is_running()
         )
-        if st.button("Connetti", disabled=connect_disabled, use_container_width=True):
+        if st.button("Connect", disabled=connect_disabled, use_container_width=True):
             streamer = PolarH10ECGStreamer(
                 device_name_prefix=name_prefix,
                 address=address or None,
@@ -77,14 +77,14 @@ with st.sidebar:
             streamer.start()
             st.session_state.streamer = streamer
     with col_b:
-        if st.button("Disconnetti", use_container_width=True):
+        if st.button("Disconnect", use_container_width=True):
             if st.session_state.streamer:
                 st.session_state.streamer.stop()
 
     st.divider()
-    st.header("Registrazione")
+    st.header("Recording")
     record_toggle = st.toggle(
-        "Salva campioni in memoria",
+        "Save samples in memory",
         value=(
             st.session_state.streamer.record_enabled
             if st.session_state.streamer
@@ -94,7 +94,7 @@ with st.sidebar:
     if st.session_state.streamer is not None:
         st.session_state.streamer.record_enabled = record_toggle
 
-    if st.button("Svuota registrazione"):
+    if st.button("Clear recording"):
         if st.session_state.streamer is not None:
             st.session_state.streamer.recording = []
 
@@ -109,28 +109,28 @@ def live_view():
     streamer = st.session_state.streamer
 
     if streamer is None:
-        status_placeholder.info("Non connesso. Premi 'Connetti' nella barra laterale.")
+        status_placeholder.info("Not connected. Press 'Connect' in the sidebar.")
         chart_placeholder.empty()
         stats_placeholder.empty()
         download_placeholder.empty()
         return
 
     if streamer.last_error:
-        status_placeholder.error(f"Errore: {streamer.last_error}")
+        status_placeholder.error(f"Error: {streamer.last_error}")
     elif streamer.streaming:
         status_placeholder.success(
-            f"Streaming attivo — buffer: {len(streamer.buffer)} campioni "
-            f"— registrati: {len(streamer.recording)}"
+            f"Streaming active — buffer: {len(streamer.buffer)} samples "
+            f"— recorded: {len(streamer.recording)}"
         )
     elif streamer.connected:
-        status_placeholder.warning("Connesso, avvio dello stream ECG in corso...")
+        status_placeholder.warning("Connected, starting the ECG stream...")
     else:
-        status_placeholder.info("Connessione in corso...")
+        status_placeholder.info("Connecting...")
 
-    # list(...) su una deque popolata da un altro thread è sicura in CPython
-    # (il GIL protegge la singola operazione), ma può includere/escludere
-    # l'ultimissimo campione appena scritto: non è un problema per una vista
-    # di debug.
+    # list(...) on a deque populated by another thread is safe in CPython
+    # (the GIL protects the single operation), but it may include/exclude
+    # the very last sample just written: not an issue for a debug
+    # view.
     buf = list(streamer.buffer)
     if buf:
         xs = [s.host_timestamp for s in buf]
@@ -168,25 +168,25 @@ def live_view():
             showlegend=False,
             paper_bgcolor="rgba(0,0,0,0)",
             plot_bgcolor="rgba(0,0,0,0)",
-            # uirevision fisso: dice a Plotly "e' sempre lo stesso grafico",
-            # cosi' aggiorna solo i dati invece di ridisegnare/animare da
-            # zero ad ogni frame -> transizione molto piu' fluida.
+            # fixed uirevision: tells Plotly "this is always the same chart",
+            # so it only updates the data instead of redrawing/animating from
+            # scratch on every frame -> much smoother transition.
             uirevision="polar-h10-ecg-live",
         )
         chart_placeholder.plotly_chart(
             fig,
             use_container_width=True,
             config={"displayModeBar": False, "staticPlot": False},
-            # key fissa: senza questa, Streamlit smonta e rimonta il
-            # componente (un iframe) ad ogni refresh del fragment invece di
-            # limitarsi ad aggiornarne i dati -> e' la causa principale del
-            # flickering visivo.
+            # fixed key: without this, Streamlit unmounts and remounts the
+            # component (an iframe) on every fragment refresh instead of
+            # just updating its data -> this is the main cause of
+            # visual flickering.
             key="ecg_live_chart",
         )
         stats_placeholder.caption(
-            f"Ultimo valore: {buf[-1].microvolts} µV · "
-            f"frequenza nominale: {ECG_SAMPLING_FREQ_HZ} Hz · "
-            f"finestra mostrata: {WINDOW_SECONDS} s"
+            f"Latest value: {buf[-1].microvolts} µV · "
+            f"nominal frequency: {ECG_SAMPLING_FREQ_HZ} Hz · "
+            f"window shown: {WINDOW_SECONDS} s"
         )
     else:
         chart_placeholder.empty()
@@ -196,7 +196,7 @@ def live_view():
     if recording:
         npz_bytes = ecg_npz_bytes(recording)
         download_placeholder.download_button(
-            "Scarica .npz registrazione",
+            "Download recording .npz",
             data=npz_bytes,
             file_name="polar_h10_ecg.npz",
             mime="application/octet-stream",
