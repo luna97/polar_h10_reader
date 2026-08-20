@@ -1,0 +1,4 @@
+*.npz
+.venv/
+.claude/
+__pycache__/
