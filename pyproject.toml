@@ -1,0 +1,17 @@
+[project]
+name = "polar-h10-ecg"
+version = "0.1.0"
+description = "Registrazione ECG da Polar H10 via BLE, con UI Streamlit di debug"
+requires-python = ">=3.10"
+dependencies = [
+    "bleak>=0.21",
+    "streamlit>=1.33",
+    "pandas>=2.0",
+    "numpy>=1.24",
+    "plotly>=5.18",
+    "matplotlib>=3.8",
+    "ipykernel>=6.29",
+]
+ 
+[tool.uv]
+package = false
